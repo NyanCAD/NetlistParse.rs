@@ -55,10 +55,18 @@ mod ffi {
         params: Vec<Param>,
     }
 
-    /// A `model` card.
+    /// A `model` card. A model group (`model X type { bin: … }`) carries its
+    /// bins in file order; `bins` is empty for a plain model.
     struct Model {
         name: String,
         master: String,
+        params: Vec<Param>,
+        bins: Vec<ModelBin>,
+    }
+
+    /// One bin of a model group; `name` is the text before the `:`.
+    struct ModelBin {
+        name: String,
         params: Vec<Param>,
     }
 
@@ -781,6 +789,13 @@ fn project_model(m: &sast::Model, scope: &HashSet<String>) -> ffi::Model {
         name: tok_text(m.name()),
         master: tok_text(m.master()),
         params: m.params().map(|p| project_param(&p, scope)).collect(),
+        bins: m
+            .bins()
+            .map(|b| ffi::ModelBin {
+                name: tok_text(b.name()),
+                params: b.params().map(|p| project_param(&p, scope)).collect(),
+            })
+            .collect(),
     }
 }
 
@@ -2362,6 +2377,75 @@ mod tests {
         assert_eq!(nl.models[0].master, "bsim4");
         assert_eq!(nl.analyses.len(), 1);
         assert_eq!(nl.analyses[0].analysis_type, "tran");
+    }
+
+    #[test]
+    fn projects_model_group_bins_in_file_order() {
+        let nl = parse_netlist(
+            "simulator lang=spectre\n\
+             model nch bsim3v3 {\n\
+             2: type=n lmin=1u lmax=temp\n\
+             1: type=n lmin=0 lmax=1u }\n",
+            "spectre",
+        );
+        assert!(nl.errors.is_empty() && nl.incompletes.is_empty());
+        let m = &nl.models[0];
+        assert_eq!((m.name.as_str(), m.master.as_str()), ("nch", "bsim3v3"));
+        assert!(m.params.is_empty());
+        let bins: Vec<(&str, Vec<String>)> = m
+            .bins
+            .iter()
+            .map(|b| {
+                let ps = b.params.iter().map(|p| format!("{}={}", p.name, p.value));
+                (b.name.as_str(), ps.collect())
+            })
+            .collect();
+        assert_eq!(
+            bins,
+            vec![
+                (
+                    "2",
+                    vec!["type=n".into(), "lmin=1u".into(), "lmax=$temp".into()]
+                ),
+                (
+                    "1",
+                    vec!["type=n".into(), "lmin=0".into(), "lmax=1u".into()]
+                ),
+            ]
+        );
+    }
+
+    /// A malformed model group reports one error and leaves the statement after
+    /// it intact.
+    fn assert_model_group_error_contained(src: &str) {
+        let nl = parse_netlist(&format!("{src}r1 (a b) resistor r=1k\n"), "spectre");
+        assert_eq!(nl.errors.len(), 1, "{src:?}");
+        assert_eq!(nl.instances.len(), 1, "{src:?}");
+        assert_eq!(nl.instances[0].name, "r1");
+    }
+
+    #[test]
+    fn empty_model_group_is_an_error() {
+        // Without the error `{ }` projects as a plain model.
+        assert_model_group_error_contained("model nch bsim3v3 { }\n");
+        assert_model_group_error_contained("model nch bsim3v3 {\n}\n");
+    }
+
+    #[test]
+    fn bin_error_recovery_stops_at_closing_brace() {
+        assert_model_group_error_contained("model nch bsim3v3 {\n1: lmin=0 lmax=) }\n");
+    }
+
+    #[test]
+    fn bin_missing_colon_is_an_error() {
+        assert_model_group_error_contained(
+            "model nch bsim3v3 {\n1: type=n lmin=0 lmax=1u\n2 type=n lmin=1u lmax=1\n}\n",
+        );
+        // An identifier bin name without its `:` must not read as a flag
+        // parameter of the bin before it.
+        assert_model_group_error_contained(
+            "model nch bsim3v3 {\n1: type=n lmin=0 lmax=1u\nwide type=n lmin=1u lmax=1\n}\n",
+        );
     }
 
     #[test]
