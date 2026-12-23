@@ -1,0 +1,6 @@
+// ERROR: the second bin has no `:` after its name.
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=1u
+2 type=n lmin=1u lmax=1
+}
+r1 (a b) resistor r=1k

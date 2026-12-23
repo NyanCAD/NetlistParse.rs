@@ -1,0 +1,26 @@
+SpectreNetlistSource 111-158
+  Model 111-158
+    Keyword 111-116
+    Identifier 117-120
+    Identifier 121-128
+    Parameter 129-135
+      Identifier 129-133
+      Notation 133-134
+      Identifier 134-135
+    ModelGroup 136-157
+      Notation 136-137
+      Notation 137-138
+      ModelBin 138-156
+        NumberLiteral 138-139
+        Notation 139-140
+        Parameter 141-147
+          Identifier 141-145
+          Notation 145-146
+          NumberLiteral 146-147
+        Parameter 148-155
+          Identifier 148-152
+          Notation 152-153
+          NumberLiteral 153-155
+        Notation 155-156
+      Notation 156-157
+    Notation 157-158

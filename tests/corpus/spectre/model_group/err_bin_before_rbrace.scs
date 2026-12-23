@@ -1,0 +1,4 @@
+// ERROR: a bin parameter fails on the line holding the closing brace.
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=) }
+r1 (a b) resistor r=1k

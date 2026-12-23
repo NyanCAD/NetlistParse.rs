@@ -492,6 +492,8 @@ pub enum SyntaxKind {
     StatGroup,
     Vary,
     Assert,
+    ModelGroup,
+    ModelBin,
 
     #[doc(hidden)]
     __Last,
@@ -666,6 +668,8 @@ impl SyntaxKind {
             StatGroup => "StatGroup",
             Vary => "Vary",
             Assert => "Assert",
+            ModelGroup => "ModelGroup",
+            ModelBin => "ModelBin",
             __Last => "__Last",
         }
     }

@@ -1,0 +1,3 @@
+// ERROR: a group needs at least one bin.
+model nch bsim3v3 { }
+r1 (a b) resistor r=1k

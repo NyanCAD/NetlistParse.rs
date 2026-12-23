@@ -1,0 +1,6 @@
+// ERROR: the second bin name has no `:`; it is not a flag of the first bin.
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=1u
+wide type=n lmin=1u lmax=1
+}
+r1 (a b) resistor r=1k

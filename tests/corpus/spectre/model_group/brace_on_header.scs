@@ -1,0 +1,5 @@
+// Auto model selection: `{` on the header line, bins on the following lines.
+model nch bsim3v3 {
+1: type=n lmin=0.1u lmax=1u wmin=0.1u wmax=10u vth0=0.4
+2: type=n lmin=1u lmax=10u wmin=0.1u wmax=10u vth0=0.5
+}

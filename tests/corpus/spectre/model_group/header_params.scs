@@ -1,0 +1,5 @@
+// Parameters outside the braces parse onto the model itself (the consumer
+// decides whether to accept them).
+model nch bsim3v3 type=n {
+1: lmin=0 lmax=1u
+}

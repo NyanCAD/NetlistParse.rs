@@ -1,0 +1,7 @@
+// A model group local to a subcircuit.
+subckt inv (a y vdd)
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=1u
+}
+m1 (y a 0 0) nch l=0.5u w=1u
+ends inv

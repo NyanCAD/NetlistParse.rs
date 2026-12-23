@@ -1,0 +1,8 @@
+// Bin parameters continue with `+`, with `\`, or simply on the next line.
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=1u
++ wmin=0 wmax=1
+2: type=n lmin=1u \
+   lmax=1 wmin=0
+   wmax=1
+}

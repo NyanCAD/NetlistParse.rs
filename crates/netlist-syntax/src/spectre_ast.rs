@@ -157,6 +157,30 @@ impl Model {
     pub fn params(&self) -> impl Iterator<Item = Parameter> + '_ {
         support::all(&self.0)
     }
+    /// The bins of a model group (`model X type { bin: … }`), in file order;
+    /// empty for a plain model.
+    pub fn bins(&self) -> impl Iterator<Item = ModelBin> {
+        self.0
+            .children()
+            .filter_map(ModelGroup::cast)
+            .flat_map(|g| g.0.children().filter_map(ModelBin::cast))
+    }
+}
+
+ast_node!(ModelGroup);
+
+ast_node!(ModelBin);
+impl ModelBin {
+    /// Bin name (a `NumberLiteral` or `Identifier` token).
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.0
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| matches!(t.kind(), SyntaxKind::NumberLiteral | SyntaxKind::Identifier))
+    }
+    pub fn params(&self) -> impl Iterator<Item = Parameter> + '_ {
+        support::all(&self.0)
+    }
 }
 
 // --- subckt ---
@@ -536,6 +560,41 @@ mod tests {
         assert_eq!(params[0].value_text().as_deref(), Some("4.5"));
         assert_eq!(tok(params[1].name()), "l");
         assert_eq!(params[1].value_text().as_deref(), Some("1u"));
+    }
+
+    #[test]
+    fn model_group_bins_in_file_order() {
+        let m: Model = first(
+            "model nch bsim3v3 {\n\
+             2: type=n lmin=1u lmax=10u\n\
+             + wmin=0 \\\n  wmax=1\n\
+             short:type=n lmin=0\n  lmax=1u vto=0.6}\n",
+        );
+        assert_eq!(tok(m.name()), "nch");
+        assert_eq!(tok(m.master()), "bsim3v3");
+        assert_eq!(m.params().count(), 0);
+        let bins: Vec<_> = m.bins().collect();
+        let names: Vec<String> = bins.iter().map(|b| tok(b.name())).collect();
+        assert_eq!(names, vec!["2", "short"]);
+        let params = |b: &ModelBin| -> Vec<String> {
+            b.params()
+                .map(|p| format!("{}={}", tok(p.name()), p.value_text().unwrap_or_default()))
+                .collect()
+        };
+        assert_eq!(
+            params(&bins[0]),
+            vec!["type=n", "lmin=1u", "lmax=10u", "wmin=0", "wmax=1"]
+        );
+        assert_eq!(
+            params(&bins[1]),
+            vec!["type=n", "lmin=0", "lmax=1u", "vto=0.6"]
+        );
+    }
+
+    #[test]
+    fn plain_model_has_no_bins() {
+        let m: Model = first("model nch bsim4 version=4.5\n");
+        assert_eq!(m.bins().count(), 0);
     }
 
     #[test]

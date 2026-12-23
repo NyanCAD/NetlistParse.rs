@@ -1,0 +1,24 @@
+SpectreNetlistSource 42-87
+  Incomplete 42-64
+    Keyword 42-47
+    Identifier 48-51
+    Identifier 52-59
+    Incomplete 60-63
+      Notation 60-61
+      Error 62-63
+    Notation 63-64
+  Instance 64-87
+    Identifier 64-66
+    SNodeList 67-72
+      Notation 67-68
+      SNode 68-69
+        Identifier 68-69
+      SNode 70-71
+        Identifier 70-71
+      Notation 71-72
+    Identifier 73-81
+    Parameter 82-86
+      Identifier 82-83
+      Notation 83-84
+      NumberLiteral 84-86
+    Notation 86-87

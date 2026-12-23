@@ -1,0 +1,5 @@
+// Bin names may be identifiers (case-sensitive).
+model nch bsim3v3 {
+short: type=n lmin=0 lmax=1u
+Long: type=n lmin=1u lmax=1
+}

@@ -85,6 +85,10 @@ pub struct Parser<'a> {
     /// `@trynext` value) appears at all. See `parse_instance`.
     dry: bool,
 
+    /// Set while parsing a model group's bins: error recovery stops before
+    /// the group's `}` (see `error`).
+    in_model_group: bool,
+
     /// SPICE dialect used for any SPICE region (leading `.cir` region or a
     /// mid-file `simulator lang=spice` handoff).
     dialect: Dialect,
@@ -115,6 +119,7 @@ impl<'a> Parser<'a> {
             errored: false,
             lang_swapped: false,
             dry: false,
+            in_model_group: false,
             dialect,
         };
         p.nt = p.next_sig();
@@ -344,15 +349,21 @@ impl<'a> Parser<'a> {
 
     fn error(&mut self) -> PResult {
         self.errored = true;
-        if !self.eol() {
+        // A model group's bins span lines, so its `}` may share a line with
+        // the error: stop before it (emitting nothing if it is the offending
+        // token) so the group still closes.
+        let at_group_end = |p: &Self| p.in_model_group && p.nt.kind == RBRACE;
+        if at_group_end(self) {
+            self.flush_trivia(self.nt.idx);
+        } else if !self.eol() {
             self.bump(SyntaxKind::Error); // offending token = Error content
-            while !self.eol() {
+            while !self.eol() && !at_group_end(self) {
                 self.bump_skipped();
             }
             if self.nt.kind == NEWLINE {
                 self.bump_skipped();
             } else {
-                self.flush_trivia(self.nt.idx); // ENDMARKER: flush trailing trivia
+                self.flush_trivia(self.nt.idx); // ENDMARKER or `}`: flush trailing trivia
             }
         } else if self.nt.kind == NEWLINE {
             self.bump(SyntaxKind::Error); // newline as (width-1) Error content
@@ -507,6 +518,11 @@ impl<'a> Parser<'a> {
     fn parse_brace_body(&mut self, item: fn(&mut Self) -> PResult) -> PResult {
         self.accept(&[LBRACE])?;
         self.accept_newline_opt();
+        self.parse_brace_items(item)
+    }
+
+    /// The items and closing `}` of a brace body whose `{` is consumed.
+    fn parse_brace_items(&mut self, item: fn(&mut Self) -> PResult) -> PResult {
         let mut ok = true;
         while self.nt.kind != RBRACE && self.nt.kind != ENDMARKER {
             if item(self).is_err() {
@@ -633,7 +649,55 @@ impl<'a> Parser<'a> {
             p.take_identifier()?; // name (lenient)
             p.take_identifier()?; // master (lenient)
             p.parse_parameter_list()?;
-            p.accept_newline()
+            // A failed group has recovered to its `}`: still end the statement
+            // here, or its newline becomes a second, top-level error.
+            let group = if p.nt.kind == LBRACE {
+                p.parse_model_group()
+            } else {
+                Ok(())
+            };
+            p.accept_newline()?;
+            group
+        })
+    }
+
+    /// The `{ bin… }` body of a model group (Spectre auto model selection).
+    fn parse_model_group(&mut self) -> PResult {
+        let cp = self.checkpoint();
+        self.wrapped(cp, SyntaxKind::ModelGroup, |p| {
+            p.accept(&[LBRACE])?;
+            p.accept_newline_opt();
+            if p.nt.kind == RBRACE {
+                // `{ }` has no bin to select, and would project as a plain
+                // model. The `}` itself is the error, so the statement ends.
+                p.errored = true;
+                p.bump(SyntaxKind::Error);
+                return Err(());
+            }
+            p.in_model_group = true;
+            let r = p.parse_brace_items(Self::parse_model_bin);
+            p.in_model_group = false;
+            r
+        })
+    }
+
+    /// `<name>: params…`, the name a number or identifier. The parameters,
+    /// each `name=value`, run across newlines up to anything else: the next
+    /// `<name>:`, the closing `}`, or a malformed bin, which then fails as a
+    /// bin of its own (a bin name missing its `:` is not a flag parameter).
+    fn parse_model_bin(&mut self) -> PResult {
+        let cp = self.checkpoint();
+        self.wrapped(cp, SyntaxKind::ModelBin, |p| {
+            p.take_node()?;
+            p.accept(&[COLON])?;
+            while p.nt.kind == NEWLINE || (p.nt.kind.is_ident() && p.nnt.kind == EQ) {
+                if p.nt.kind == NEWLINE {
+                    p.bump(SyntaxKind::Notation);
+                } else {
+                    p.parse_parameter()?;
+                }
+            }
+            Ok(())
         })
     }
 
@@ -651,7 +715,8 @@ impl<'a> Parser<'a> {
     fn parse_parameter_list(&mut self) -> PResult {
         let cp = self.checkpoint();
         self.wrapped_on_err(cp, |p| {
-            while !p.eol() {
+            // `{` opens a model group's bins.
+            while !p.eol() && p.nt.kind != LBRACE {
                 p.parse_parameter()?;
             }
             Ok(())

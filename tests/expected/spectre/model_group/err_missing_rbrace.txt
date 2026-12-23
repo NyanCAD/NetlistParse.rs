@@ -1,0 +1,24 @@
+SpectreNetlistSource 37-82
+  Incomplete 37-82
+    Keyword 37-42
+    Identifier 43-46
+    Identifier 47-54
+    Incomplete 55-82
+      Notation 55-56
+      Notation 56-57
+      ModelBin 57-82
+        NumberLiteral 57-58
+        Notation 58-59
+        Parameter 60-66
+          Identifier 60-64
+          Notation 64-65
+          Identifier 65-66
+        Parameter 67-73
+          Identifier 67-71
+          Notation 71-72
+          NumberLiteral 72-73
+        Parameter 74-81
+          Identifier 74-78
+          Notation 78-79
+          NumberLiteral 79-81
+        Notation 81-82

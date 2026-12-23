@@ -1,0 +1,5 @@
+// `100:type` lexes as NUMBER COLON IDENT.
+model pch bsim3v3 {
+100:type=p lmin=0 lmax=1
+101:type=p lmin=1 lmax=2
+}

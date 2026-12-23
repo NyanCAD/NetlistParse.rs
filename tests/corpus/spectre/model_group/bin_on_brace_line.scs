@@ -1,0 +1,3 @@
+// The first bin directly follows `{` and `}` follows the last value.
+model nch bsim3v3 { 1: type=n lmin=0.1u lmax=1u
+2: type=n lmin=1u lmax=10u vto=0.6}

@@ -1,0 +1,3 @@
+// ERROR: the group is never closed.
+model nch bsim3v3 {
+1: type=n lmin=0 lmax=1u
