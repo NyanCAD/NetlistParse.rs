@@ -257,8 +257,8 @@ mod ffi {
         errors: Vec<ParseError>,
         /// Byte spans of `Incomplete` nodes. Distinct from `errors`: an
         /// `Incomplete` means a production could not be completed and its
-        /// content may have been dropped, even when no `Error` token was
-        /// emitted (e.g. an unterminated `subckt` at EOF).
+        /// content may have been dropped. A Spectre error always also yields
+        /// an `Error` (zero-width at EOF or before a body's `}`).
         incompletes: Vec<ParseError>,
         spice_blocks: Vec<SpiceBlock>,
     }
@@ -1745,9 +1745,7 @@ fn collect_errors(root: &SyntaxNode) -> Vec<ffi::ParseError> {
         .collect()
 }
 
-/// Collect the spans of `Incomplete` nodes. These carry no `Error` token, so
-/// they are invisible to `collect_errors`; a consumer that wants to reject a
-/// parse whose content was silently dropped must check both.
+/// Collect the spans of `Incomplete` nodes (see the `incompletes` field).
 fn collect_incompletes(root: &SyntaxNode) -> Vec<ffi::ParseError> {
     root.descendants()
         .filter(|e| e.kind() == SyntaxKind::Incomplete)
@@ -2878,16 +2876,18 @@ mod tests {
     }
 
     #[test]
-    fn unterminated_subckt_is_incomplete_but_not_error() {
-        // An unterminated `subckt` at EOF yields an `Incomplete` node with no
-        // `Error` token, so it is invisible to `nl.errors`. Consumers must check
-        // `nl.incompletes` to notice that content was dropped.
+    fn unterminated_subckt_is_an_error() {
+        // An unterminated `subckt` at EOF is an `Incomplete` node with a
+        // zero-width `Error` at EOF: a consumer that only checks `nl.errors`
+        // must still see it.
         let src = "simulator lang=spectre\nsubckt s (a b)\nparameters x=1\n";
         let nl = super::parse_netlist(src, "spectre");
-        assert!(
-            nl.errors.is_empty(),
-            "unexpected error token(s): {}",
-            nl.errors.len()
+        assert_eq!(
+            nl.errors
+                .iter()
+                .map(|e| (e.start, e.end))
+                .collect::<Vec<_>>(),
+            vec![(src.len() as u32, src.len() as u32)]
         );
         assert_eq!(
             nl.incompletes.len(),

@@ -355,11 +355,16 @@ impl<'a> Parser<'a> {
     fn error(&mut self) -> PResult {
         self.errored = true;
         // A brace body's `}` may share a line with the error: stop before it
-        // (emitting nothing if it is the offending token) so the body still
-        // closes.
+        // so the body still closes.
         let at_body_end = |p: &Self| p.in_brace_body && p.nt.kind == RBRACE;
-        if at_body_end(self) {
+        if at_body_end(self) || self.nt.kind == ENDMARKER {
+            // No token to mark: the `}` belongs to the body, and EOF has no
+            // text. A zero-width Error still reports it (an Incomplete alone
+            // is invisible to consumers counting errors).
             self.flush_trivia(self.nt.idx);
+            if !self.dry {
+                self.builder.token(to_raw(SyntaxKind::Error), "");
+            }
         } else if !self.eol() {
             self.bump(SyntaxKind::Error); // offending token = Error content
             while !self.eol() && !at_body_end(self) {
@@ -370,10 +375,8 @@ impl<'a> Parser<'a> {
             } else {
                 self.flush_trivia(self.nt.idx); // ENDMARKER or `}`: flush trailing trivia
             }
-        } else if self.nt.kind == NEWLINE {
-            self.bump(SyntaxKind::Error); // newline as (width-1) Error content
         } else {
-            self.flush_trivia(self.nt.idx); // zero-width error at EOF: emit nothing
+            self.bump(SyntaxKind::Error); // newline as (width-1) Error content
         }
         Err(())
     }

@@ -65,6 +65,29 @@ fn model_without_master_is_an_error() {
 }
 
 #[test]
+fn error_at_end_of_file_is_reported() {
+    // Nothing is left to mark at EOF, so the error is a zero-width token.
+    for src in [
+        "parameters a=",
+        "r1 (a b) resistor r=",
+        "subckt s (a b)\nr1 (a b) resistor r=1k\n",
+        "library l\nsection s\n",
+        "statistics {\nvary x dist=gauss std=1\n",
+    ] {
+        let tree = parse(src);
+        assert_eq!(error_count(&tree), 1, "{src:?}\n{tree:#?}");
+    }
+}
+
+#[test]
+fn error_at_closing_brace_is_reported() {
+    // The `}` itself is the offending token but belongs to the body, so the
+    // error is a zero-width token before it.
+    assert_errors_then_instance("if (c) {\nr1 (a b) resistor r= }\n", 1);
+    assert_errors_then_instance("ag altergroup {\nparameters a= }\n", 1);
+}
+
+#[test]
 fn non_name_in_declaration_is_an_error() {
     assert_errors_then_instance("statistics {\nvary 5 dist=gauss std=1\n}\n", 1);
     assert_errors_then_instance("include \"f.scs\" section=1\n", 1);
