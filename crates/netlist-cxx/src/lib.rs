@@ -778,7 +778,7 @@ fn project_param_clause_gated(p: &sast::Parameter, scope: &HashSet<String>) -> f
 fn project_instance(i: &sast::Instance, scope: &HashSet<String>) -> ffi::Instance {
     ffi::Instance {
         name: tok_text(i.name()),
-        master: tok_text(i.master()),
+        master: i.master().unwrap_or_default(),
         nodes: i.nodes().iter().map(sast::SNode::path).collect(),
         params: i.params().map(|p| project_param(&p, scope)).collect(),
     }
@@ -786,8 +786,8 @@ fn project_instance(i: &sast::Instance, scope: &HashSet<String>) -> ffi::Instanc
 
 fn project_model(m: &sast::Model, scope: &HashSet<String>) -> ffi::Model {
     ffi::Model {
-        name: tok_text(m.name()),
-        master: tok_text(m.master()),
+        name: m.name().unwrap_or_default(),
+        master: m.master().unwrap_or_default(),
         params: m.params().map(|p| project_param(&p, scope)).collect(),
         bins: m
             .bins()
@@ -2446,6 +2446,53 @@ mod tests {
         assert_model_group_error_contained(
             "model nch bsim3v3 {\n1: type=n lmin=0 lmax=1u\nwide type=n lmin=1u lmax=1\n}\n",
         );
+    }
+
+    #[test]
+    fn projects_dotted_model_names() {
+        // TSMC-style libraries name plain cards `nch.1`: the dots are part of
+        // the name, for the card and for an instance using it.
+        let nl = parse_netlist(
+            "model ncol.1 resistor r=2k\n\
+             model nch.mac.2 resistor r=1k\n\
+             r1 (a b) ncol.1 r=3k\n\
+             r2 a b nch.mac.2\n",
+            "spectre",
+        );
+        assert!(nl.errors.is_empty() && nl.incompletes.is_empty());
+        let models: Vec<(&str, &str, usize)> = nl
+            .models
+            .iter()
+            .map(|m| (m.name.as_str(), m.master.as_str(), m.params.len()))
+            .collect();
+        assert_eq!(
+            models,
+            vec![("ncol.1", "resistor", 1), ("nch.mac.2", "resistor", 1)]
+        );
+        let instances: Vec<(&str, &str, Vec<String>)> = nl
+            .instances
+            .iter()
+            .map(|i| (i.name.as_str(), i.master.as_str(), i.nodes.clone()))
+            .collect();
+        assert_eq!(
+            instances,
+            vec![
+                ("r1", "ncol.1", vec!["a".into(), "b".into()]),
+                ("r2", "nch.mac.2", vec!["a".into(), "b".into()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_dotted_model_name_is_an_error() {
+        let nl = parse_netlist(
+            "model ncol.) resistor r=2k\nr1 (a b) resistor r=1k\n",
+            "spectre",
+        );
+        assert_eq!(nl.errors.len(), 1);
+        assert!(nl.models.is_empty());
+        assert_eq!(nl.instances.len(), 1);
+        assert_eq!(nl.instances[0].name, "r1");
     }
 
     #[test]

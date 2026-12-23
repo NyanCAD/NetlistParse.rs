@@ -1,0 +1,4 @@
+// An instance master naming a dotted card, parenthesised and bare.
+r1 (a b) ncol.1 r=3k
+r2 a b nch.mac.2
+m1 d g s b nch.1 w=1u

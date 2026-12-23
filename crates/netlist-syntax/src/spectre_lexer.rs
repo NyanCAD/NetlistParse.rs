@@ -390,8 +390,13 @@ impl Lexer {
         }
     }
 
+    /// A `.` directly after a name character separates path parts, even
+    /// before a digit: `nch.1` is `nch` `.` `1` (a dotted card name), not
+    /// `nch` followed by the number `.1`. Elsewhere `.5` is a number.
     fn lex_dot(&mut self) -> RawTok {
-        if self.peekchar().is_ascii_digit() {
+        let after_name =
+            self.tok_start_ci > 0 && is_identifier_char(self.chars[self.tok_start_ci - 1]);
+        if !after_name && self.peekchar().is_ascii_digit() {
             self.lex_number()
         } else {
             self.emit(DOT)

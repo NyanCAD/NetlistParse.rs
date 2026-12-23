@@ -33,6 +33,16 @@ fn nth_token(parent: &SyntaxNode, kind: SyntaxKind, n: usize) -> Option<SyntaxTo
         .nth(n)
 }
 
+/// The direct children naming something, in order: bare `Identifier` tokens
+/// and `SNode` paths (a dotted model name such as `nch.1`).
+fn names(parent: &SyntaxNode) -> impl Iterator<Item = String> {
+    parent.children_with_tokens().filter_map(|e| match e {
+        NodeOrToken::Token(t) if t.kind() == SyntaxKind::Identifier => Some(t.text().to_string()),
+        NodeOrToken::Node(n) => SNode::cast(n).map(|s| s.path()),
+        NodeOrToken::Token(_) => None,
+    })
+}
+
 /// Source text of the first non-trivia element following the `=` (`Notation`)
 /// token — the RHS of a `name = value` construct. Handles Spectre's bare-token
 /// expression leaves as well as wrapper expression nodes.
@@ -146,13 +156,14 @@ impl Simulator {
 
 ast_node!(Model);
 impl Model {
-    /// Model name (first bare `Identifier` token).
-    pub fn name(&self) -> Option<SyntaxToken> {
-        nth_token(&self.0, SyntaxKind::Identifier, 0)
+    /// Model name: a bare `Identifier`, or the text of a dotted `SNode` path
+    /// (`nch.1`).
+    pub fn name(&self) -> Option<String> {
+        names(&self.0).next()
     }
-    /// Master/base device name (second bare `Identifier` token).
-    pub fn master(&self) -> Option<SyntaxToken> {
-        nth_token(&self.0, SyntaxKind::Identifier, 1)
+    /// Master/base device name (the `Identifier` after the name).
+    pub fn master(&self) -> Option<String> {
+        names(&self.0).nth(1)
     }
     pub fn params(&self) -> impl Iterator<Item = Parameter> + '_ {
         support::all(&self.0)
@@ -220,17 +231,24 @@ impl Instance {
     pub fn name(&self) -> Option<SyntaxToken> {
         nth_token(&self.0, SyntaxKind::Identifier, 0)
     }
-    /// Master (model/subckt) name — the second bare `Identifier` token, after
-    /// the connection-node list.
-    pub fn master(&self) -> Option<SyntaxToken> {
-        nth_token(&self.0, SyntaxKind::Identifier, 1)
+    /// Master (model/subckt) name, after the connection nodes: a bare
+    /// `Identifier`, or the text of a dotted `SNode` path (`nch.1`).
+    pub fn master(&self) -> Option<String> {
+        names(&self.0).skip(1).last()
     }
-    /// Connection nodes. Handles both the success path (wrapped in `SNodeList`)
-    /// and the error path (flat `SNode` children under the instance).
+    /// Connection nodes. Handles both the parenthesised form (wrapped in
+    /// `SNodeList`) and the bare form (flat `SNode` children under the
+    /// instance, followed by a dotted master's own `SNode`, if any).
     pub fn nodes(&self) -> Vec<SNode> {
         match support::child::<SNodeList>(&self.0) {
             Some(list) => list.nodes().collect(),
-            None => support::all::<SNode>(&self.0).collect(),
+            None => {
+                let mut nodes: Vec<SNode> = support::all(&self.0).collect();
+                if nth_token(&self.0, SyntaxKind::Identifier, 1).is_none() {
+                    nodes.pop(); // the dotted master
+                }
+                nodes
+            }
         }
     }
     pub fn params(&self) -> impl Iterator<Item = Parameter> + '_ {
@@ -552,8 +570,8 @@ mod tests {
     #[test]
     fn model_name_master_params() {
         let m: Model = first("model nch bsim4 version=4.5 l=1u\n");
-        assert_eq!(tok(m.name()), "nch");
-        assert_eq!(tok(m.master()), "bsim4");
+        assert_eq!(m.name().as_deref(), Some("nch"));
+        assert_eq!(m.master().as_deref(), Some("bsim4"));
         let params: Vec<_> = m.params().collect();
         assert_eq!(params.len(), 2);
         assert_eq!(tok(params[0].name()), "version");
@@ -570,8 +588,8 @@ mod tests {
              + wmin=0 \\\n  wmax=1\n\
              short:type=n lmin=0\n  lmax=1u vto=0.6}\n",
         );
-        assert_eq!(tok(m.name()), "nch");
-        assert_eq!(tok(m.master()), "bsim3v3");
+        assert_eq!(m.name().as_deref(), Some("nch"));
+        assert_eq!(m.master().as_deref(), Some("bsim3v3"));
         assert_eq!(m.params().count(), 0);
         let bins: Vec<_> = m.bins().collect();
         let names: Vec<String> = bins.iter().map(|b| tok(b.name())).collect();
@@ -630,7 +648,7 @@ mod tests {
     fn instance_nodes_master_params() {
         let i: Instance = first("r1 (a b) resistor r=1k\n");
         assert_eq!(tok(i.name()), "r1");
-        assert_eq!(tok(i.master()), "resistor");
+        assert_eq!(i.master().as_deref(), Some("resistor"));
         let nodes: Vec<String> = i.nodes().iter().map(|n| n.path()).collect();
         assert_eq!(nodes, vec!["a", "b"]);
         let params: Vec<_> = i.params().collect();
@@ -705,11 +723,7 @@ mod tests {
         );
         let els = cond.else_clause().expect("else clause");
         assert_eq!(
-            els.instances()
-                .next()
-                .and_then(|i| i.master())
-                .map(|t| t.text().to_string())
-                .as_deref(),
+            els.instances().next().and_then(|i| i.master()).as_deref(),
             Some("longmod")
         );
     }

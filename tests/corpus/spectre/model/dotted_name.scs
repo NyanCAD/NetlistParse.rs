@@ -1,0 +1,4 @@
+// Dotted card names (TSMC-style `nch.1`): the dots are part of the name.
+model ncol.1 resistor r=2k
+model nch.mac.2 resistor r=1k
+r1 (a b) resistor r=1k

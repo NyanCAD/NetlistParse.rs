@@ -651,7 +651,7 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::Model, |p| {
             p.take_kw(&[MODEL])?;
-            p.take_identifier()?; // name (lenient)
+            p.parse_model_name()?; // name
             p.take_identifier()?; // master (lenient)
             p.parse_parameter_list()?;
             // A failed group still closed at its `}` (see `BodyResult`).
@@ -663,6 +663,18 @@ impl<'a> Parser<'a> {
             p.accept_newline()?;
             group
         })
+    }
+
+    /// A model card's name, as declared or referenced as an instance master.
+    /// TSMC-style libraries name plain cards `nch.1`: a dotted name is an
+    /// `SNode` path, like a hierarchical node; a plain name stays a bare
+    /// `Identifier` (lenient).
+    fn parse_model_name(&mut self) -> PResult {
+        if self.nt.kind.is_ident() && self.nnt.kind == DOT {
+            self.parse_node()
+        } else {
+            self.take_identifier()
+        }
     }
 
     /// The `{ bin… }` body of a model group (Spectre auto model selection).
@@ -829,14 +841,14 @@ impl<'a> Parser<'a> {
         // via a dry run before committing the SNodeList wrapper.
         if self.instance_tail_ok() {
             self.wrap_at(snlcp, SyntaxKind::SNodeList);
-            let _ = self.take_identifier(); // master (lenient)
+            let _ = self.parse_model_name(); // master
             let _ = self.parse_parameter_list();
             let _ = self.accept_newline();
             self.wrap_at(cp, SyntaxKind::Instance);
             Ok(())
         } else {
             // Flat nodes (no SNodeList); the tail re-parses to the same error.
-            let _ = self.take_identifier(); // master (lenient)
+            let _ = self.parse_model_name(); // master
             let _ = self.parse_parameter_list();
             let _ = self.accept_newline();
             self.wrap_at(cp, SyntaxKind::Incomplete);
@@ -873,7 +885,7 @@ impl<'a> Parser<'a> {
             for _ in 0..n - 1 {
                 p.parse_node()?; // connection nodes (flat, no SNodeList)
             }
-            p.take_identifier()?; // master (lenient)
+            p.parse_model_name()?; // master
             p.parse_parameter_list()?;
             p.accept_newline()
         })(self);
@@ -920,14 +932,13 @@ impl<'a> Parser<'a> {
 
     /// Dry-run the instance tail (`master` params newline) to learn whether it
     /// parses cleanly, without emitting anything. Restores all cursor/emit
-    /// state afterwards. `master` (lenient `take_identifier`) never fails, so
-    /// this reflects whether the parameter list is well-formed.
+    /// state afterwards.
     fn instance_tail_ok(&mut self) -> bool {
         let saved = self.save_state();
         self.dry = true;
-        let _ = self.take_identifier();
         let r = self
-            .parse_parameter_list()
+            .parse_model_name()
+            .and_then(|_| self.parse_parameter_list())
             .and_then(|_| self.accept_newline());
         self.restore_state(saved);
         r.is_ok()
