@@ -64,6 +64,63 @@ fn model_without_master_is_an_error() {
     assert_errors_then_instance("model (m) resistor\n", 1);
 }
 
+/// `src` parses without error into one top-level statement of `kind`.
+fn assert_clean_statement(src: &str, kind: SyntaxKind) {
+    let tree = parse(src);
+    assert_eq!(error_count(&tree), 0, "{src:?}\n{tree:#?}");
+    let stmts = statements(&tree);
+    assert_eq!(stmts.len(), 1, "{src:?}\n{tree:#?}");
+    assert_eq!(stmts[0].0, kind, "{src:?}\n{tree:#?}");
+    assert!(
+        tree.descendants()
+            .all(|n| n.kind() != SyntaxKind::Incomplete),
+        "{src:?}\n{tree:#?}"
+    );
+}
+
+#[test]
+fn statement_in_brace_body_ends_at_closing_brace() {
+    use SyntaxKind::{AlterGroup, ConditionalBlock, Model, Statistics};
+    // The one-line form of the Spectre manual.
+    assert_clean_statement("ag altergroup { R1 1 0 Resistor R=5k }\n", AlterGroup);
+    assert_clean_statement("ag altergroup { parameters a=1 }\n", AlterGroup);
+    assert_clean_statement("if (c) { r1 (a b) resistor r=1 }\n", ConditionalBlock);
+    assert_clean_statement(
+        "if (c) { r1 (a b) resistor r=1 } else { r1 (a b) resistor r=2 }\n",
+        ConditionalBlock,
+    );
+    assert_clean_statement(
+        "if (c) { parameters a=1 } else if (d) { parameters a=2 } else { parameters a=3 }\n",
+        ConditionalBlock,
+    );
+    assert_clean_statement(
+        "if (c) {\nr1 (a b) resistor r=1 } else { r2 a b resistor }\n",
+        ConditionalBlock,
+    );
+    assert_clean_statement("if (c) { save a b:i }\n", ConditionalBlock);
+    assert_clean_statement("if (c) { ic a=1 }\n", ConditionalBlock);
+    assert_clean_statement("if (c) { nodeset a=1 }\n", ConditionalBlock);
+    assert_clean_statement("if (c) { global gnd }\n", ConditionalBlock);
+    assert_clean_statement(
+        "if (c) { include \"x.scs\" section=tt }\n",
+        ConditionalBlock,
+    );
+    assert_clean_statement("if (c) { model m resistor r=1 }\n", ConditionalBlock);
+    assert_clean_statement("if (c) { tr tran stop=1u }\n", ConditionalBlock);
+    assert_clean_statement("if (c) { o1 options reltol=1e-3 }\n", ConditionalBlock);
+    assert_clean_statement(
+        "if (c) { if (d) { r1 (a b) resistor r=1 } }\n",
+        ConditionalBlock,
+    );
+    assert_clean_statement("if (c) { model x m { 1: a=1 } }\n", ConditionalBlock);
+    assert_clean_statement("model x m { 1: a=1 2: a=2 }\n", Model);
+    assert_clean_statement("statistics { vary x dist=gauss std=1 }\n", Statistics);
+    assert_clean_statement(
+        "statistics { process { vary x dist=gauss std=1 } }\n",
+        Statistics,
+    );
+}
+
 #[test]
 fn error_at_end_of_file_is_reported() {
     // Nothing is left to mark at EOF, so the error is a zero-width token.

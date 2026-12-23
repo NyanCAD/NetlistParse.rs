@@ -1,0 +1,2 @@
+// The one-line altergroup of the Spectre manual.
+ag altergroup { R1 1 0 Resistor R=5k }

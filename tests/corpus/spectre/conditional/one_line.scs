@@ -1,0 +1,5 @@
+// A statement in a brace body ends at the closing `}` as well as at a newline.
+if (c == 1) { r1 (a b) resistor r=1 }
+if (c == 1) { r1 (a b) resistor r=1 } else if (c == 2) { r1 a b resistor r=2 } else { parameters p=3 }
+if (c == 1) {
+r1 (a b) resistor r=1 } else { save a b }

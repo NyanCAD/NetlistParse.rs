@@ -2541,6 +2541,31 @@ mod tests {
     }
 
     #[test]
+    fn projects_one_line_conditional() {
+        let nl = parse_netlist(
+            "subckt s1 (a b)\n\
+             if (c) { r1 (a b) resistor r=1 } else { r2 a b resistor r=2 }\n\
+             ends s1\n",
+            "spectre",
+        );
+        assert!(nl.errors.is_empty() && nl.incompletes.is_empty());
+        let cl = &nl.subckts[0].conditionals[0].clauses;
+        let bodies: Vec<(&str, &str, Vec<String>)> = cl
+            .iter()
+            .flat_map(|c| c.body.instances.iter())
+            .map(|i| (i.name.as_str(), i.master.as_str(), i.nodes.clone()))
+            .collect();
+        assert_eq!(
+            bodies,
+            vec![
+                ("r1", "resistor", vec!["a".into(), "b".into()]),
+                ("r2", "resistor", vec!["a".into(), "b".into()]),
+            ]
+        );
+        assert_eq!(cl[1].body.instances[0].params.len(), 1);
+    }
+
+    #[test]
     fn projects_multi_statement_conditional_body() {
         // A real PDK-shaped body: an instance plus an `include`, and a
         // brace on the line after the condition.

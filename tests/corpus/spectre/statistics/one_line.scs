@@ -1,0 +1,2 @@
+statistics { process { vary x dist=gauss std=1 } }
+statistics { vary y dist=gauss std=2 }

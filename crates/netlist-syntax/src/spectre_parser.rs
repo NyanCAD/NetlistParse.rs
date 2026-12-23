@@ -241,8 +241,14 @@ impl<'a> Parser<'a> {
         self.nnt = self.next_sig();
     }
 
+    /// End of a statement: a newline, EOF, or the `}` closing the enclosing
+    /// brace body (`ag altergroup { r1 1 0 resistor r=5k }`).
     fn eol(&self) -> bool {
-        self.nt.kind == NEWLINE || self.nt.kind == ENDMARKER
+        self.nt.kind == NEWLINE || self.nt.kind == ENDMARKER || self.at_body_end()
+    }
+
+    fn at_body_end(&self) -> bool {
+        self.in_brace_body && self.nt.kind == RBRACE
     }
 
     // --- builder emission ---
@@ -356,8 +362,7 @@ impl<'a> Parser<'a> {
         self.errored = true;
         // A brace body's `}` may share a line with the error: stop before it
         // so the body still closes.
-        let at_body_end = |p: &Self| p.in_brace_body && p.nt.kind == RBRACE;
-        if at_body_end(self) || self.nt.kind == ENDMARKER {
+        if self.at_body_end() || self.nt.kind == ENDMARKER {
             // No token to mark: the `}` belongs to the body, and EOF has no
             // text. A zero-width Error still reports it (an Incomplete alone
             // is invisible to consumers counting errors).
@@ -367,7 +372,7 @@ impl<'a> Parser<'a> {
             }
         } else if !self.eol() {
             self.bump(SyntaxKind::Error); // offending token = Error content
-            while !self.eol() && !at_body_end(self) {
+            while !self.eol() {
                 self.bump_skipped();
             }
             if self.nt.kind == NEWLINE {
@@ -472,15 +477,28 @@ impl<'a> Parser<'a> {
         self.take(kinds)
     }
 
+    /// A statement's end: a newline, or (zero-width) EOF or the enclosing
+    /// brace body's `}`, which is left for the body.
     fn accept_newline(&mut self) -> PResult {
         if self.nt.kind == NEWLINE {
             self.bump(SyntaxKind::Notation);
             Ok(())
-        } else if self.nt.kind == ENDMARKER {
-            self.flush_trivia(self.nt.idx); // zero-width nl at EOF
+        } else if self.nt.kind == ENDMARKER || self.at_body_end() {
+            self.flush_trivia(self.nt.idx);
             Ok(())
         } else {
             self.error()
+        }
+    }
+
+    /// Like `accept_newline`, but EOF is an error (Julia's `take(NEWLINE)`
+    /// for `ic`/`nodeset`).
+    fn take_newline(&mut self) -> PResult {
+        if self.at_body_end() {
+            self.flush_trivia(self.nt.idx);
+            Ok(())
+        } else {
+            self.take(&[NEWLINE])
         }
     }
 
@@ -1168,7 +1186,7 @@ impl<'a> Parser<'a> {
         self.wrapped(cp, SyntaxKind::Ic, |p| {
             p.take_kw(&[IC])?;
             p.parse_ic_parameter_list()?;
-            p.take(&[NEWLINE])
+            p.take_newline()
         })
     }
 
@@ -1196,7 +1214,7 @@ impl<'a> Parser<'a> {
         self.wrapped(cp, SyntaxKind::NodeSet, |p| {
             p.take_kw(&[NODESET])?;
             p.parse_parameter_list()?;
-            p.take(&[NEWLINE])
+            p.take_newline()
         })
     }
 
@@ -1265,7 +1283,7 @@ impl<'a> Parser<'a> {
             }
             p.take(&[NEWLINE])?; // nl2
             p.take(&[RBRACE])?;
-            p.take(&[NEWLINE]) // nl3
+            p.take_newline() // nl3
         })
     }
 

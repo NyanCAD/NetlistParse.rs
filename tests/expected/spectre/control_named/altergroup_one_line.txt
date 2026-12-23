@@ -1,0 +1,18 @@
+SpectreNetlistSource 50-89
+  AlterGroup 50-89
+    Identifier 50-52
+    Keyword 53-63
+    Notation 64-65
+    Instance 66-86
+      Identifier 66-68
+      SNode 69-70
+        NumberLiteral 69-70
+      SNode 71-72
+        NumberLiteral 71-72
+      Identifier 73-81
+      Parameter 82-86
+        Identifier 82-83
+        Notation 83-84
+        NumberLiteral 84-86
+    Notation 87-88
+    Notation 88-89
