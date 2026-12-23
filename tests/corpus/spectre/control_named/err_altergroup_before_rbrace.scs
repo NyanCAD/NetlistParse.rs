@@ -1,0 +1,4 @@
+// ERROR: an altergroup statement fails on the line holding the closing brace.
+ag1 altergroup {
+    parameters p1=) }
+r2 (a b) resistor r=1k

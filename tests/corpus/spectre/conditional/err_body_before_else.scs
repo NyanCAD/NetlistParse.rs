@@ -1,0 +1,6 @@
+// ERROR: an if body fails on the line that closes it; the else clause still parses.
+if (a == 1) {
+    r1 (a b) resistor r=) } else {
+    r1 (a b) resistor r=2k
+}
+r2 (a b) resistor r=1k

@@ -47,6 +47,12 @@ pub enum StartLang {
 /// the failure should propagate (the caller wraps as `Incomplete`).
 type PResult = Result<(), ()>;
 
+/// A brace body: `Err(())` when it failed to open (or hit EOF before its
+/// `}`), so the statement stops there; otherwise the items' result. A closed
+/// body lets the statement finish (`else`, its newline) even when an item
+/// failed, or that newline becomes a second, top-level error.
+type BodyResult = Result<PResult, ()>;
+
 #[derive(Clone, Copy)]
 struct Sig {
     idx: usize,
@@ -85,9 +91,9 @@ pub struct Parser<'a> {
     /// `@trynext` value) appears at all. See `parse_instance`.
     dry: bool,
 
-    /// Set while parsing a model group's bins: error recovery stops before
-    /// the group's `}` (see `error`).
-    in_model_group: bool,
+    /// Set while parsing the items of a brace body: error recovery stops
+    /// before the body's `}` (see `error`).
+    in_brace_body: bool,
 
     /// SPICE dialect used for any SPICE region (leading `.cir` region or a
     /// mid-file `simulator lang=spice` handoff).
@@ -119,7 +125,7 @@ impl<'a> Parser<'a> {
             errored: false,
             lang_swapped: false,
             dry: false,
-            in_model_group: false,
+            in_brace_body: false,
             dialect,
         };
         p.nt = p.next_sig();
@@ -349,15 +355,15 @@ impl<'a> Parser<'a> {
 
     fn error(&mut self) -> PResult {
         self.errored = true;
-        // A model group's bins span lines, so its `}` may share a line with
-        // the error: stop before it (emitting nothing if it is the offending
-        // token) so the group still closes.
-        let at_group_end = |p: &Self| p.in_model_group && p.nt.kind == RBRACE;
-        if at_group_end(self) {
+        // A brace body's `}` may share a line with the error: stop before it
+        // (emitting nothing if it is the offending token) so the body still
+        // closes.
+        let at_body_end = |p: &Self| p.in_brace_body && p.nt.kind == RBRACE;
+        if at_body_end(self) {
             self.flush_trivia(self.nt.idx);
         } else if !self.eol() {
             self.bump(SyntaxKind::Error); // offending token = Error content
-            while !self.eol() && !at_group_end(self) {
+            while !self.eol() && !at_body_end(self) {
                 self.bump_skipped();
             }
             if self.nt.kind == NEWLINE {
@@ -508,33 +514,32 @@ impl<'a> Parser<'a> {
     /// Consume a brace-delimited body: `{ [nl] item* }`. `item` is the
     /// per-statement parser (`parse_source` for most blocks,
     /// `parse_stat_statement` for a `statistics` body). Item failures recover
-    /// locally — the loop keeps scanning to the matching `}` so the tree stays
-    /// lossless and the block closes — but the body returns `Err` so the caller
-    /// can mark it `Incomplete`.
+    /// locally, stopping before the body's `}` even when it shares the
+    /// failing line, so the tree stays lossless and the block closes; the
+    /// items' `Err` lets the caller mark the body `Incomplete` (see
+    /// `BodyResult`).
     ///
     /// The trailing newline is left to the caller: a conditional clause may be
     /// followed by `} else {` on the same line, while `altergroup`/`statistics`
     /// end the statement.
-    fn parse_brace_body(&mut self, item: fn(&mut Self) -> PResult) -> PResult {
+    fn parse_brace_body(&mut self, item: fn(&mut Self) -> PResult) -> BodyResult {
         self.accept(&[LBRACE])?;
         self.accept_newline_opt();
         self.parse_brace_items(item)
     }
 
     /// The items and closing `}` of a brace body whose `{` is consumed.
-    fn parse_brace_items(&mut self, item: fn(&mut Self) -> PResult) -> PResult {
-        let mut ok = true;
+    fn parse_brace_items(&mut self, item: fn(&mut Self) -> PResult) -> BodyResult {
+        let outer = std::mem::replace(&mut self.in_brace_body, true);
+        let mut items = Ok(());
         while self.nt.kind != RBRACE && self.nt.kind != ENDMARKER {
             if item(self).is_err() {
-                ok = false;
+                items = Err(());
             }
         }
+        self.in_brace_body = outer;
         self.accept(&[RBRACE])?;
-        if ok {
-            Ok(())
-        } else {
-            Err(())
-        }
+        Ok(items)
     }
 
     fn take_operator(&mut self) -> PResult {
@@ -649,8 +654,7 @@ impl<'a> Parser<'a> {
             p.take_identifier()?; // name (lenient)
             p.take_identifier()?; // master (lenient)
             p.parse_parameter_list()?;
-            // A failed group has recovered to its `}`: still end the statement
-            // here, or its newline becomes a second, top-level error.
+            // A failed group still closed at its `}` (see `BodyResult`).
             let group = if p.nt.kind == LBRACE {
                 p.parse_model_group()
             } else {
@@ -674,10 +678,7 @@ impl<'a> Parser<'a> {
                 p.bump(SyntaxKind::Error);
                 return Err(());
             }
-            p.in_model_group = true;
-            let r = p.parse_brace_items(Self::parse_model_bin);
-            p.in_model_group = false;
-            r
+            p.parse_brace_items(Self::parse_model_bin)?
         })
     }
 
@@ -1020,8 +1021,9 @@ impl<'a> Parser<'a> {
     fn parse_altergroup(&mut self, cp: Checkpoint) -> PResult {
         self.wrapped(cp, SyntaxKind::AlterGroup, |p| {
             p.take_kw(&[ALTERGROUP])?;
-            p.parse_brace_body(Self::parse_source)?;
-            p.accept_newline()
+            let body = p.parse_brace_body(Self::parse_source)?;
+            p.accept_newline()?;
+            body
         })
     }
 
@@ -1073,8 +1075,9 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::Statistics, |p| {
             p.take_kw(&[STATISTICS])?;
-            p.parse_brace_body(Self::parse_stat_statement)?;
-            p.accept_newline()
+            let body = p.parse_brace_body(Self::parse_stat_statement)?;
+            p.accept_newline()?;
+            body
         })
     }
 
@@ -1091,8 +1094,9 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::StatGroup, |p| {
             p.take_identifier()?; // group name (`process`)
-            p.parse_brace_body(Self::parse_stat_statement)?;
-            p.accept_newline()
+            let body = p.parse_brace_body(Self::parse_stat_statement)?;
+            p.accept_newline()?;
+            body
         })
     }
 
@@ -1276,22 +1280,27 @@ impl<'a> Parser<'a> {
     fn parse_conditional_block(&mut self) -> PResult {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::ConditionalBlock, |p| {
-            p.parse_if()?;
+            let mut bodies = p.parse_if()?;
             while p.nt.kind == ELSE {
                 let ecp = p.checkpoint();
                 p.bump(SyntaxKind::Keyword); // take_kw(ELSE) (not @trynext)
-                if p.nt.kind == IF {
-                    p.parse_elseif(ecp)?;
+                let is_elseif = p.nt.kind == IF;
+                let clause = if is_elseif {
+                    p.parse_elseif(ecp)?
                 } else {
-                    p.parse_else(ecp)?;
+                    p.parse_else(ecp)?
+                };
+                bodies = bodies.and(clause);
+                if !is_elseif {
                     break;
                 }
             }
-            p.accept_newline()
+            p.accept_newline()?;
+            bodies
         })
     }
 
-    fn parse_if(&mut self) -> PResult {
+    fn parse_if(&mut self) -> BodyResult {
         let cp = self.checkpoint();
         let head = (|p: &mut Self| -> PResult {
             p.take_kw(&[IF])?;
@@ -1304,7 +1313,7 @@ impl<'a> Parser<'a> {
 
     /// `else if (...) {...}` — the leading `else` keyword has already been
     /// bumped at `cp`.
-    fn parse_elseif(&mut self, cp: Checkpoint) -> PResult {
+    fn parse_elseif(&mut self, cp: Checkpoint) -> BodyResult {
         let head = (|p: &mut Self| -> PResult {
             p.take_kw(&[IF])?; // kw2
             p.accept(&[LPAREN])?;
@@ -1315,19 +1324,24 @@ impl<'a> Parser<'a> {
     }
 
     /// `else {...}` — the leading `else` keyword has already been bumped at `cp`.
-    fn parse_else(&mut self, cp: Checkpoint) -> PResult {
+    fn parse_else(&mut self, cp: Checkpoint) -> BodyResult {
         self.finish_conditional(cp, Ok(()), SyntaxKind::Else)
     }
 
     /// Shared close for `if`/`else if`/`else`: if the head already failed, wrap
     /// `Incomplete`; otherwise parse the clause body and wrap the form kind.
-    fn finish_conditional(&mut self, cp: Checkpoint, head: PResult, form: SyntaxKind) -> PResult {
+    fn finish_conditional(
+        &mut self,
+        cp: Checkpoint,
+        head: PResult,
+        form: SyntaxKind,
+    ) -> BodyResult {
         if head.is_err() {
             self.wrap_at(cp, SyntaxKind::Incomplete);
             return Err(());
         }
         let tail = self.parse_conditional_body();
-        let kind = if tail.is_ok() {
+        let kind = if tail == Ok(Ok(())) {
             form
         } else {
             SyntaxKind::Incomplete
@@ -1344,7 +1358,7 @@ impl<'a> Parser<'a> {
     /// (`if (sxcalc > 0)\n{`). The newline is consumed only when the following
     /// significant token is `{`, so a braceless body still fails without having
     /// emitted a stray `Notation`.
-    fn parse_conditional_body(&mut self) -> PResult {
+    fn parse_conditional_body(&mut self) -> BodyResult {
         if self.nt.kind == NEWLINE && self.nnt.kind == LBRACE {
             self.bump(SyntaxKind::Notation);
         }

@@ -1,0 +1,3 @@
+// ERROR: a statement in an if body fails on the line holding the closing brace.
+if (a == 1) { r1 (a b) resistor r=) }
+r2 (a b) resistor r=1k
