@@ -308,7 +308,10 @@ impl<'a> Parser<'a> {
         } else if self.nt.kind == NEWLINE {
             self.bump(SyntaxKind::Error); // newline as (width-1) Error content
         } else {
-            self.flush_trivia(self.nt.idx); // zero-width error at EOF: emit nothing
+            // EOF has no text to mark. A zero-width Error still reports it
+            // (an Incomplete alone is invisible to consumers counting errors).
+            self.flush_trivia(self.nt.idx);
+            self.builder.token(to_raw(SyntaxKind::Error), "");
         }
         Err(())
     }
@@ -1460,7 +1463,9 @@ impl<'a> Parser<'a> {
                 p.accept_newline()?; // nl
                 loop {
                     if p.nt.kind == ENDMARKER {
-                        return Err(()); // reached EOF before `.endl`
+                        // Reached EOF before `.endl`: report it like `.ends`.
+                        p.error()?;
+                        unreachable!("error() always fails");
                     }
                     if p.nt.kind == DOT {
                         let cp2 = p.checkpoint();
