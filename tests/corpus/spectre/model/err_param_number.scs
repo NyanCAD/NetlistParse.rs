@@ -1,0 +1,3 @@
+// ERROR: a number is not a parameter name (Julia dropped `5` silently)
+model RMOD resistor tc1 5
+r1 (a b) RMOD

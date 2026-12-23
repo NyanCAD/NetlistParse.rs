@@ -1,0 +1,25 @@
+SpectreNetlistSource 137-180
+  Incomplete 137-152
+    Keyword 137-147
+    Incomplete 148-152
+      Parameter 148-151
+        Identifier 148-149
+        Notation 149-150
+        Identifier 150-151
+      Incomplete 151-152
+        Error 151-152
+  Instance 158-180
+    Identifier 158-160
+    SNodeList 161-166
+      Notation 161-162
+      SNode 162-163
+        Identifier 162-163
+      SNode 164-165
+        Identifier 164-165
+      Notation 165-166
+    Identifier 167-175
+    Parameter 176-179
+      Identifier 176-177
+      Notation 177-178
+      Identifier 178-179
+    Notation 179-180

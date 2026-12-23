@@ -2882,7 +2882,7 @@ mod tests {
         // An unterminated `subckt` at EOF yields an `Incomplete` node with no
         // `Error` token, so it is invisible to `nl.errors`. Consumers must check
         // `nl.incompletes` to notice that content was dropped.
-        let src = "simulator lang=spectre\nsubckt s (a b)\nparameters + x=1\n";
+        let src = "simulator lang=spectre\nsubckt s (a b)\nparameters x=1\n";
         let nl = super::parse_netlist(src, "spectre");
         assert!(
             nl.errors.is_empty(),

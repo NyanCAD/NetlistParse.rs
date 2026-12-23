@@ -1,0 +1,4 @@
+// ERROR: `x.5` is `x` `.` `5`; a dotted reference is not an expression, and
+// the rest of the line must not be read from the next line
+parameters p=x.5 q=1
+r1 (a b) resistor r=p

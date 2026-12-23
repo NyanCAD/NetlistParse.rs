@@ -1,0 +1,5 @@
+SpectreNetlistSource 77-90
+  Incomplete 77-90
+    Keyword 77-82
+    Identifier 83-89
+    Error 89-90

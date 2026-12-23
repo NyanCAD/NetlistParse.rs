@@ -14,15 +14,14 @@
 //! - Expression primaries are emitted as BARE terminals (no `LiteralExpr` /
 //!   `NameRef` wrapper): a number → `NumberLiteral`, a string/other literal →
 //!   `Literal`, a bare identifier → `Identifier`.
-//! - `take_identifier` is LENIENT (parse.jl lines 638-643 have no `return`
-//!   before `error!`): on a non-identifier it performs error recovery
-//!   (`error!`, discarded) and then STILL consumes the *next* token as an
-//!   `Identifier`. It therefore never fails. The consumed offending token(s)
-//!   become `Skipped` trivia (the Julia `Error` EXPR is discarded, so its bytes
-//!   vanish from the tree). This is what makes `model RESMOD` (no master) parse
-//!   as a `Model` with just kw+name rather than an `Incomplete`.
-//! - `accept_identifier` (used for the subckt name) is STRICT: it requires a
-//!   plain `IDENTIFIER` and reports an error otherwise.
+//! - `take_identifier` is STRICT (Rust-led). Julia's is lenient (parse.jl
+//!   lines 638-643 have no `return` before `error!`): it discards the rest of
+//!   the line without an error and takes the next line's first token as the
+//!   name, so `model RESMOD` (no master) swallowed the following statement's
+//!   name and `parameters p=x.5 q=1` read the next line as flag parameters.
+//!   Here a non-name is an ordinary error.
+//! - `accept_identifier` (used for the subckt name) requires a plain
+//!   `IDENTIFIER` (no keyword).
 //! - No `+` line continuation (the token layer never folds `+`); continuation is
 //!   a trailing backslash → `ESCD_NEWLINE`, skipped as trivia.
 //! - `prec()` (from `spectre_syntax_kind`) panics on `TILDE_AND`/`TILD_OR` —
@@ -283,8 +282,8 @@ impl<'a> Parser<'a> {
         self.advance();
     }
 
-    /// Consume `nt` as `Skipped` trivia (error recovery's line-eater, and the
-    /// discarded offending tokens of the lenient `take_identifier`).
+    /// Consume `nt` as `Skipped` trivia (error recovery's line-eater, after
+    /// the `Error` token).
     fn bump_skipped(&mut self) {
         self.flush_trivia(self.nt.idx);
         let t = self.raw[self.nt.idx];
@@ -379,27 +378,6 @@ impl<'a> Parser<'a> {
         Err(())
     }
 
-    /// The lenient-`take_identifier` error path: `error!` (discarded) followed
-    /// by `EXPR!(Identifier)`. The `error!` tokens become `Skipped` trivia; then
-    /// the next token is consumed as an `Identifier` (possibly `ENDMARKER`,
-    /// zero-width → emits nothing). Never fails.
-    fn recover_then_identifier(&mut self) {
-        self.errored = true;
-        if !self.eol() {
-            self.bump_skipped(); // offending token (discarded Error content)
-            while !self.eol() {
-                self.bump_skipped();
-            }
-            if self.nt.kind == NEWLINE {
-                self.bump_skipped();
-            }
-        } else if self.nt.kind == NEWLINE {
-            self.bump_skipped(); // consume the newline (discarded Error)
-        }
-        // EXPR!(Identifier) consumes whatever is now current.
-        self.bump(SyntaxKind::Identifier);
-    }
-
     // --- take_* helpers (parse.jl) ---
 
     fn take_kw_any(&mut self) -> PResult {
@@ -420,14 +398,17 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// LENIENT identifier (parse.jl `take_identifier`): never fails.
+    /// An identifier (a keyword is accepted as a name). Julia's
+    /// `take_identifier` is lenient: on anything else it discards the rest of
+    /// the line and takes the next line's first token as the name, with no
+    /// error. Here it is an error, so nothing is dropped silently.
     fn take_identifier(&mut self) -> PResult {
         if self.nt.kind.is_ident() {
             self.bump(SyntaxKind::Identifier);
+            Ok(())
         } else {
-            self.recover_then_identifier();
+            self.error()
         }
-        Ok(())
     }
 
     /// STRICT identifier (parse.jl `accept_identifier`): requires a plain
@@ -652,7 +633,7 @@ impl<'a> Parser<'a> {
         self.wrapped(cp, SyntaxKind::Model, |p| {
             p.take_kw(&[MODEL])?;
             p.parse_model_name()?; // name
-            p.take_identifier()?; // master (lenient)
+            p.take_identifier()?; // master
             p.parse_parameter_list()?;
             // A failed group still closed at its `}` (see `BodyResult`).
             let group = if p.nt.kind == LBRACE {
@@ -668,7 +649,7 @@ impl<'a> Parser<'a> {
     /// A model card's name, as declared or referenced as an instance master.
     /// TSMC-style libraries name plain cards `nch.1`: a dotted name is an
     /// `SNode` path, like a hierarchical node; a plain name stays a bare
-    /// `Identifier` (lenient).
+    /// `Identifier`.
     fn parse_model_name(&mut self) -> PResult {
         if self.nt.kind.is_ident() && self.nnt.kind == DOT {
             self.parse_node()
@@ -739,9 +720,9 @@ impl<'a> Parser<'a> {
     fn parse_parameter(&mut self) -> PResult {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::Parameter, |p| {
-            p.take_identifier()?; // name (lenient)
-                                  // `name = value` is optional: Spectre accepts a bare flag parameter
-                                  // (`parameters swap=0 ch_pwr0 ch_pwr1`).
+            // The name; `= value` is optional: Spectre accepts a bare flag
+            // parameter (`parameters swap=0 ch_pwr0 ch_pwr1`).
+            p.take_identifier()?;
             if p.nt.kind == EQ {
                 p.take(&[EQ])?;
                 p.parse_expression()?;
@@ -780,7 +761,7 @@ impl<'a> Parser<'a> {
             }
             p.take_kw(&[ENDS])?;
             if p.nt.kind == IDENTIFIER {
-                p.take_identifier()?; // end_name (lenient)
+                p.take_identifier()?; // end_name
             }
             p.accept_newline() // nl2
         })
@@ -839,21 +820,31 @@ impl<'a> Parser<'a> {
         // `@trynext` value, so it only appears in the *success* `Instance` node;
         // on a tail failure the Incomplete{Instance} keeps flat nodes. Decide
         // via a dry run before committing the SNodeList wrapper.
-        if self.instance_tail_ok() {
+        let ok = self.instance_tail_ok();
+        if ok {
             self.wrap_at(snlcp, SyntaxKind::SNodeList);
-            let _ = self.parse_model_name(); // master
-            let _ = self.parse_parameter_list();
-            let _ = self.accept_newline();
-            self.wrap_at(cp, SyntaxKind::Instance);
+        }
+        // On failure: flat nodes (no SNodeList); the tail re-parses to the
+        // same error, and stops there (its recovery already ate the line).
+        let _ = self.parse_instance_tail();
+        let kind = if ok {
+            SyntaxKind::Instance
+        } else {
+            SyntaxKind::Incomplete
+        };
+        self.wrap_at(cp, kind);
+        if ok {
             Ok(())
         } else {
-            // Flat nodes (no SNodeList); the tail re-parses to the same error.
-            let _ = self.parse_model_name(); // master
-            let _ = self.parse_parameter_list();
-            let _ = self.accept_newline();
-            self.wrap_at(cp, SyntaxKind::Incomplete);
             Err(())
         }
+    }
+
+    /// An instance's `master params… newline`.
+    fn parse_instance_tail(&mut self) -> PResult {
+        self.parse_model_name()?; // master
+        self.parse_parameter_list()?;
+        self.accept_newline()
     }
 
     /// `name n1 n2 master p=v` / `name master p=v` — an instance whose node list
@@ -936,10 +927,7 @@ impl<'a> Parser<'a> {
     fn instance_tail_ok(&mut self) -> bool {
         let saved = self.save_state();
         self.dry = true;
-        let r = self
-            .parse_model_name()
-            .and_then(|_| self.parse_parameter_list())
-            .and_then(|_| self.accept_newline());
+        let r = self.parse_instance_tail();
         self.restore_state(saved);
         r.is_ok()
     }
@@ -1046,14 +1034,14 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::Library, |p| {
             p.take_kw(&[LIBRARY])?;
-            p.take_identifier()?; // name (lenient; may be a keyword, e.g. `global`)
+            p.take_identifier()?; // name (may be a keyword, e.g. `global`)
             p.accept_newline()?;
             while p.nt.kind != ENDLIBRARY && p.nt.kind != ENDMARKER {
                 p.parse_source()?;
             }
             p.take_kw(&[ENDLIBRARY])?;
             if !p.eol() {
-                p.take_identifier()?; // end name (lenient)
+                p.take_identifier()?; // end name
             }
             p.accept_newline()
         })
@@ -1065,14 +1053,14 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::Section, |p| {
             p.take_kw(&[SECTION])?;
-            p.take_identifier()?; // name (lenient)
+            p.take_identifier()?; // name
             p.accept_newline()?;
             while p.nt.kind != ENDSECTION && p.nt.kind != ENDMARKER {
                 p.parse_source()?;
             }
             p.take_kw(&[ENDSECTION])?;
             if !p.eol() {
-                p.take_identifier()?; // end name (lenient)
+                p.take_identifier()?; // end name
             }
             p.accept_newline()
         })
@@ -1239,7 +1227,7 @@ impl<'a> Parser<'a> {
         self.wrapped(cp, SyntaxKind::IncludeSection, |p| {
             p.take_kw(&[SECTION])?;
             p.take(&[EQ])?;
-            p.take_identifier() // lenient
+            p.take_identifier()
         })
     }
 
@@ -1258,7 +1246,7 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::FunctionDecl, |p| {
             p.take_kw(&[REAL])?; // rtype
-            p.take_identifier()?; // id (lenient)
+            p.take_identifier()?; // id
             p.take(&[LPAREN])?;
             if p.nt.kind != RPAREN {
                 p.parse_comma_list(Self::parse_function_decl_arg)?;
@@ -1282,7 +1270,7 @@ impl<'a> Parser<'a> {
         let cp = self.checkpoint();
         self.wrapped(cp, SyntaxKind::FunctionDeclArg, |p| {
             p.take_kw(&[REAL])?; // typ
-            p.take_identifier() // id (lenient)
+            p.take_identifier() // id
         })
     }
 
@@ -1543,7 +1531,7 @@ impl<'a> Parser<'a> {
                 } else if p.nt.kind.is_unary_operator() {
                     p.parse_unary_op()?;
                 } else if p.nt.kind.is_ident() {
-                    p.take_identifier()?; // lenient
+                    p.take_identifier()?;
                 } else if p.nt.kind.is_literal() {
                     p.take_literal()?;
                 } else {
